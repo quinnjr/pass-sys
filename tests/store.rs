@@ -755,3 +755,92 @@ fn init_reencrypts_to_multiple_ids() {
     assert!(recipients.contains(&f.encryption_keyid(TEST_KEY_ID)));
     assert!(recipients.contains(&f.encryption_keyid(TEST_KEY_ID_2)));
 }
+
+#[test]
+fn list_ignores_files_that_are_not_entries() {
+    let f = Fixture::new();
+    let s = initialized(&f);
+    s.insert("entry", "secret\n").unwrap();
+    std::fs::write(f.store_dir().join("notes.txt"), "not an entry").unwrap();
+    assert_eq!(s.list().unwrap(), vec!["entry"]);
+}
+
+#[test]
+fn init_leaves_files_that_are_not_entries_untouched() {
+    let f = Fixture::new();
+    f.gen_second_key();
+    let s = initialized(&f);
+    s.insert("entry", "secret\n").unwrap();
+    std::fs::write(f.store_dir().join("notes.txt"), "not an entry").unwrap();
+    s.init(&[TEST_KEY_ID_2]).expect("re-init");
+    assert_eq!(
+        std::fs::read_to_string(f.store_dir().join("notes.txt")).unwrap(),
+        "not an entry"
+    );
+    assert_eq!(
+        f.recipient_keyids("entry"),
+        vec![f.encryption_keyid(TEST_KEY_ID_2)]
+    );
+}
+
+#[test]
+fn init_with_unreadable_subfolder_gpg_id_returns_io_error() {
+    use std::os::unix::fs::PermissionsExt;
+    if running_as_root() {
+        eprintln!("skipping: permission bits are ignored under root");
+        return;
+    }
+    let f = Fixture::new();
+    f.gen_second_key();
+    let s = initialized(&f);
+    s.insert("entry", "secret\n").unwrap();
+    let sub_gpg_id = f.store_dir().join("sub/.gpg-id");
+    std::fs::create_dir_all(f.store_dir().join("sub")).unwrap();
+    std::fs::write(&sub_gpg_id, format!("{TEST_KEY_ID}\n")).unwrap();
+    let _restore = RestorePerms::new(&sub_gpg_id, 0o600);
+    std::fs::set_permissions(&sub_gpg_id, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let before = std::fs::read(f.store_dir().join("entry.gpg")).unwrap();
+    // An unreadable subfolder .gpg-id must not be treated as absent: that
+    // would pull its entries into the root domain and re-encrypt them.
+    let err = s.init(&[TEST_KEY_ID_2]).unwrap_err();
+    assert!(
+        matches!(err, pass_sys::Error::Io(_)),
+        "expected Io, got: {err:?}"
+    );
+    assert_eq!(
+        std::fs::read(f.store_dir().join("entry.gpg")).unwrap(),
+        before,
+        "no entry may be rewritten when the domain walk fails"
+    );
+}
+
+#[test]
+fn rename_onto_existing_entry_keeps_both_when_source_removal_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    if running_as_root() {
+        eprintln!("skipping: permission bits are ignored under root");
+        return;
+    }
+    let f = Fixture::new();
+    f.gen_second_key();
+    let s = initialized(&f);
+    std::fs::create_dir_all(f.store_dir().join("sub")).unwrap();
+    std::fs::write(
+        f.store_dir().join("sub/.gpg-id"),
+        format!("{TEST_KEY_ID_2}\n"),
+    )
+    .unwrap();
+    s.insert("pinned", "new\n").unwrap();
+    s.insert("sub/entry", "old\n").unwrap();
+    let _restore = RestorePerms::new(f.store_dir(), 0o700);
+    std::fs::set_permissions(f.store_dir(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let err = s.rename("pinned", "sub/entry").unwrap_err();
+    assert!(
+        matches!(err, pass_sys::Error::Io(_)),
+        "expected Io, got: {err:?}"
+    );
+    // The overwritten destination cannot be restored, so it is kept (now
+    // holding the source's contents) alongside the surviving source.
+    assert_eq!(s.show("pinned").unwrap(), "new\n");
+    assert_eq!(s.show("sub/entry").unwrap(), "new\n");
+}
