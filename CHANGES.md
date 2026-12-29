@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-29
+
+### Changed
+
+- Tests cover the remaining branches of the store, and the agent notes moved to `AGENTS.md`. No changes to the API or its behavior.
+
 ## [0.2.0] - 2026-07-13
 
 ### Changed

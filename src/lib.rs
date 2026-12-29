@@ -227,8 +227,8 @@ impl PasswordStore {
 
     /// Entry names governed by the root `.gpg-id`: the whole tree minus
     /// subfolders that declare their own non-empty `.gpg-id` (separate
-    /// domains, like `pass init` leaves alone). Returns empty when the
-    /// store directory doesn't exist yet.
+    /// domains, like `pass init` leaves alone). Callers must create the
+    /// store directory first.
     fn governed_entries(&self) -> Result<Vec<String>> {
         fn walk(dir: &Path, prefix: &str, entries: &mut Vec<String>) -> Result<()> {
             for item in fs::read_dir(dir).map_err(Error::Io)? {
@@ -255,9 +255,7 @@ impl PasswordStore {
             Ok(())
         }
         let mut entries = Vec::new();
-        if self.store_dir.is_dir() {
-            walk(&self.store_dir, "", &mut entries)?;
-        }
+        walk(&self.store_dir, "", &mut entries)?;
         entries.sort();
         Ok(entries)
     }
